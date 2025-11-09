@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Transport Book</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Tone.js for sound effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <style>
+        /* Custom styles for the mobile-friendly book container */
+        .book-container {
+            max-width: 600px;
+            min-height: 80vh; /* Ensure it takes up most of the screen height */
+            margin: 1rem auto;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            background-color: #fefefe;
+            border: 2px solid #e5e7eb;
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* Styling for draggable elements */
+        .draggable {
+            cursor: grab;
+            transition: transform 0.2s, opacity 0.2s;
+            touch-action: none; /* Prevents default touch scrolling */
+        }
+
+        /* Styling for drop zones */
+        .dropzone {
+            min-height: 150px;
+            border: 2px dashed #9ca3af;
+            background-color: #f9fafb;
+            transition: background-color 0.2s;
+        }
+
+        .dropzone.drag-over {
+            background-color: #d1fae5; /* Light green when dragging over */
+            border-color: #10b981;
+        }
+
+        .correct {
+            background-color: #d1fae5; /* Green for correct answers */
+        }
+
+        .incorrect {
+            background-color: #fee2e2; /* Red for incorrect answers */
+        }
+
+        /* Styling for Quiz buttons */
+        .quiz-button {
+            padding: 1rem;
+            margin: 0.5rem 0;
+            border-radius: 0.75rem;
+            transition: all 0.15s;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        }
+
+        .quiz-button:hover:not(.correct):not(.incorrect) {
+            background-color: #f3f4f6;
+        }
+        
+        /* Audio Overlay */
+        #audio-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            z-index: 100;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            color: white;
+            padding: 20px;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-2 md:p-8">
+
+<div id="app" class="book-container rounded-xl p-4 flex flex-col justify-between relative">
+    
+    <!-- Audio Start Overlay -->
+    <div id="audio-overlay" class="rounded-xl transition-opacity duration-300">
+        <div>
+            <h2 class="text-2xl font-bold mb-4">Tap to Start Activity & Sound</h2>
+            <p class="mb-6">Audio requires a tap to enable on mobile devices.</p>
+            <button onclick="startAudioAndActivity()" class="px-6 py-3 bg-green-500 text-white font-bold rounded-lg shadow-lg hover:bg-green-600 transition-colors">
+                Start Learning!
+            </button>
+        </div>
+    </div>
+    
+    <!-- Header -->
+    <header class="text-center pb-4 border-b border-gray-200">
+        <h1 class="text-3xl font-extrabold text-blue-800">It's Time to Travel! 🌍</h1>
+        <p class="text-sm text-gray-500 mt-1" id="page-title">Loading Activity...</p>
+    </header>
+
+    <!-- Content Area -->
+    <main id="activity-content" class="flex-grow py-6 overflow-y-auto">
+        <!-- Content will be injected here by renderPage() -->
+    </main>
+
+    <!-- Message Area (for feedback) -->
+    <div id="message-box" class="text-center text-lg font-semibold py-3 rounded-lg mt-4 hidden"></div>
+
+    <!-- Navigation Footer -->
+    <footer class="flex justify-between items-center pt-4 border-t border-gray-200">
+        <button onclick="prevPage()" id="prev-btn" class="px-4 py-2 bg-gray-300 text-gray-800 font-bold rounded-lg shadow-md hover:bg-gray-400 transition-colors disabled:opacity-50" disabled>
+            <span class="text-xl">←</span> Previous
+        </button>
+        <span id="page-indicator" class="text-gray-600 font-medium">Page 1 of 3</span>
+        <button onclick="nextPage()" id="next-btn" class="px-4 py-2 bg-blue-600 text-white font-bold rounded-lg shadow-md hover:bg-blue-700 transition-colors disabled:opacity-50">
+            Next <span class="text-xl">→</span>
+        </button>
+    </footer>
+</div>
+
+<script>
+    // Global data structure for the book
+    const activities = [
+        {
+            title: "Activity 1: Transport Type Quiz",
+            description: "Choose the correct classification for each vehicle. Click the button to check.",
+            render: renderPage1,
+            check: checkPage1,
+            reset: resetPage1,
+            complete: false
+        },
+        {
+            title: "Activity 2: Land vs. Water Sort",
+            description: "Drag the vehicles into the correct transport zone (Land or Water).",
+            render: renderPage2,
+            check: checkPage2,
+            reset: resetPage2,
+            complete: false
+        },
+        {
+            title: "Activity 3: Knowledge Check Quiz",
+            description: "Answer the following questions about transport facts.",
+            render: renderPage3,
+            check: checkPage3,
+            reset: resetPage3,
+            complete: false
+        }
+    ];
+
+    let currentPage = 0;
+    const vehicles = [
+        { name: "Bus", type: "Land", icon: "🚌", fact: "Moves many people on roads." },
+        { name: "Ship", type: "Water", icon: "🚢", fact: "A huge vessel that sails on seas and oceans." },
+        { name: "Aeroplane", type: "Air", icon: "✈️", fact: "The fastest means of transport." },
+        { name: "Bicycle", type: "Land", icon: "🚲", fact: "Uses two wheels and human power." },
+        { name: "Yacht", type: "Water", icon: "🛥️", fact: "A light racing boat." },
+        { name: "Helicopter", type: "Air", icon: "🚁", fact: "Can carry goods and passengers short distances." },
+    ];
+    
+    // --- Audio Setup (Tone.js) ---
+    let clickSynth, correctSynth, incorrectSynth;
+    let audioReady = false;
+
+    function setupAudio() {
+        // 1. Click Synth: Clean, fast sine wave for subtle UI feedback
+        clickSynth = new Tone.Synth({
+            oscillator: { type: "sine" },
+            envelope: { attack: 0.005, decay: 0.08, sustain: 0, release: 0.05 }
+        }).toDestination();
+
+        // 2. Correct Sound: FM Synth for a bright, bell-like chime
+        correctSynth = new Tone.FMSynth({
+            harmonicity: 3.0,
+            modulationIndex: 10,
+            envelope: { attack: 0.01, decay: 0.5, sustain: 0.0, release: 0.5 },
+            modulationEnvelope: { attack: 0.01, decay: 0.3, sustain: 0.0, release: 0.3 }
+        }).toDestination();
+
+        // 3. Incorrect Sound: Synth with pitch glide for a cartoon "fall" or "boing"
+        incorrectSynth = new Tone.Synth({
+            oscillator: { type: "square" },
+            envelope: { attack: 0.01, decay: 0.2, sustain: 0.0, release: 0.05 },
+            portamento: 0.05 // Pitch glide effect
+        }).toDestination();
+        
+        audioReady = true;
+    }
+
+    function startAudioAndActivity() {
+        // Start the Tone.js context (must be called from a user gesture)
+        Tone.start().then(() => {
+            setupAudio();
+            document.getElementById('audio-overlay').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('audio-overlay').style.display = 'none';
+                renderPage(0);
+            }, 300); 
+        }).catch(err => {
+            console.error("Failed to start audio context:", err);
+            // Fallback: start activity without sound
+            document.getElementById('audio-overlay').style.display = 'none';
+            renderPage(0);
+        });
+    }
+
+    function playClick() {
+        if (audioReady && clickSynth) clickSynth.triggerAttackRelease("C5", "32n");
+    }
+
+    function playCorrect() {
+        if (audioReady && correctSynth) {
+            // Play a fast, ascending C major arpeggio for a cheerful success tone
+            const now = Tone.now();
+            correctSynth.triggerAttackRelease("C5", "8n", now);
+            correctSynth.triggerAttackRelease("E5", "8n", now + 0.1);
+            correctSynth.triggerAttackRelease("G5", "4n", now + 0.2);
+        }
+    }
+
+    function playIncorrect() {
+        if (audioReady && incorrectSynth) {
+             // Play a descending tone for a "wrong answer" effect (F4 to C4)
+            incorrectSynth.triggerAttackRelease("F4", "8n", Tone.now());
+            incorrectSynth.setNote("C4"); // Glide pitch down
+        }
+    }
+    
+    // --- State Variables and Setup ---
+
+    // Page 1: Quiz State
+    const quizQuestions = [
+        { vehicle: "Bus", correctType: "Land" },
+        { vehicle: "Ship", correctType: "Water" },
+        { vehicle: "Aeroplane", correctType: "Air" },
+        { vehicle: "Bicycle", correctType: "Land" },
+    ];
+    let quizResults = {};
+
+    // Page 2: Drag and Drop State
+    let dragDropAnswers = {}; // { item: zoneId }
+
+    // Page 3: Knowledge Check State
+    const knowledgeCheckQuestions = [
+        {
+            question: "Which transport type is described as the fastest and most expensive? ✈️",
+            options: ["Land Transport", "Water Transport", "Air Transport"],
+            answer: "Air Transport"
+        },
+        {
+            question: "A large vessel that sails on seas and oceans is a: 🚢",
+            options: ["Yacht", "Ship", "Rickshaw"],
+            answer: "Ship"
+        },
+        {
+            question: "Which of these transports uses wheels to move on land? 🚲",
+            options: ["Helicopter", "Yacht", "Bicycle"],
+            answer: "Bicycle"
+        }
+    ];
+    let knowledgeCheckResults = {};
+    let selectedKnowledgeCheckOption = null;
+
+    // Element references
+    const app = document.getElementById('app');
+    const content = document.getElementById('activity-content');
+    const messageBox = document.getElementById('message-box');
+    const pageIndicator = document.getElementById('page-indicator');
+    const prevBtn = document.getElementById('prev-btn');
+    const nextBtn = document.getElementById('next-btn');
+
+    // --- Utility Functions ---
+
+    function showMessage(text, type = 'info') {
+        messageBox.textContent = text;
+        messageBox.className = 'text-center text-lg font-semibold py-3 rounded-lg mt-4';
+        messageBox.classList.remove('hidden');
+
+        if (type === 'success') {
+            messageBox.classList.add('bg-green-200', 'text-green-800');
+        } else if (type === 'error') {
+            messageBox.classList.add('bg-red-200', 'text-red-800');
+        } else {
+            messageBox.classList.add('bg-yellow-200', 'text-yellow-800');
+        }
+    }
+
+    function hideMessage() {
+        messageBox.classList.add('hidden');
+    }
+
+    // --- Navigation ---
+
+    function updateNavButtons() {
+        prevBtn.disabled = currentPage === 0;
+        nextBtn.disabled = currentPage === activities.length - 1;
+    }
+
+    function renderPage(index) {
+        if (index < 0 || index >= activities.length) return;
+
+        currentPage = index;
+        hideMessage();
+        
+        // Update header and indicator
+        document.getElementById('page-title').textContent = activities[currentPage].title + " - " + activities[currentPage].description;
+        pageIndicator.textContent = `Page ${currentPage + 1} of ${activities.length}`;
+
+        // Render the specific page content
+        content.innerHTML = '';
+        activities[currentPage].render();
+
+        updateNavButtons();
+    }
+
+    function nextPage() {
+        playClick();
+        if (currentPage < activities.length - 1) {
+            currentPage++;
+            renderPage(currentPage);
+        }
+    }
+
+    function prevPage() {
+        playClick();
+        if (currentPage > 0) {
+            currentPage--;
+            renderPage(currentPage);
+        }
+    }
+
+    // --- Page 1: Transport Type Quiz ---
+
+    function renderPage1() {
+        let html = '<div class="space-y-6">';
+
+        quizQuestions.forEach((q, qIndex) => {
+            const result = quizResults[qIndex];
+            const isAnswered = result !== undefined;
+            const isCorrect = result === q.correctType;
+            const vehicleIcon = vehicles.find(v => v.name === q.vehicle).icon;
+            
+            html += `
+                <div class="p-4 border border-gray-200 rounded-xl shadow-sm">
+                    <h3 class="text-xl font-bold mb-3 text-gray-700">${q.vehicle} ${vehicleIcon}</h3>
+                    <div class="grid grid-cols-3 gap-3">
+            `;
+            
+            ["Land", "Water", "Air"].forEach(type => {
+                let btnClass = 'bg-white hover:bg-gray-100 text-gray-700';
+                let disabledAttr = '';
+
+                if (isAnswered) {
+                    disabledAttr = 'disabled';
+                    if (isCorrect && type === q.correctType) {
+                        btnClass = 'correct text-green-800';
+                    } else if (result === type && !isCorrect) {
+                        btnClass = 'incorrect text-red-800';
+                    } else {
+                        btnClass = 'bg-gray-100 text-gray-500';
+                    }
+                }
+
+                html += `
+                    <button 
+                        class="quiz-button ${btnClass}" 
+                        onclick="checkPage1(${qIndex}, '${type}')" 
+                        ${disabledAttr}>
+                        ${type}
+                    </button>
+                `;
+            });
+
+            html += `
+                    </div>
+                </div>
+            `;
+        });
+
+        html += '</div>';
+        content.innerHTML = html;
+    }
+
+    function checkPage1(qIndex, selectedType) {
+        playClick();
+        const question = quizQuestions[qIndex];
+        const isCorrect = selectedType === question.correctType;
+        quizResults[qIndex] = selectedType;
+        
+        if (isCorrect) {
+            playCorrect();
+            showMessage(`Correct! ${question.vehicle} is a ${question.correctType} Transport.`, 'success');
+        } else {
+            playIncorrect();
+            showMessage(`Oops! The correct answer for ${question.vehicle} is ${question.correctType} Transport.`, 'error');
+        }
+        
+        // Re-render to show feedback colors
+        renderPage1();
+    }
+
+    function resetPage1() {
+        quizResults = {};
+        renderPage1();
+    }
+
+    // --- Page 2: Drag and Drop Sort ---
+
+    function renderPage2() {
+        // Filter vehicles for drag and drop (excluding Air for simplicity as per source material)
+        const droppableVehicles = vehicles.filter(v => v.type === "Land" || v.type === "Water");
+        
+        let draggableItems = '';
+        droppableVehicles.forEach(v => {
+            const isDropped = Object.keys(dragDropAnswers).includes(v.name);
+            if (!isDropped) {
+                draggableItems += `
+                    <div id="drag-${v.name}" class="draggable bg-blue-100 text-blue-800 px-3 py-2 m-2 rounded-xl text-center shadow-md font-medium" draggable="true" data-name="${v.name}" data-type="${v.type}">
+                        ${v.icon} ${v.name}
+                    </div>
+                `;
+            }
+        });
+
+        const html = `
+            <div id="draggable-items" class="p-3 mb-6 bg-yellow-50 border border-yellow-200 rounded-xl flex flex-wrap justify-center min-h-[80px]">
+                ${draggableItems.length > 0 ? draggableItems : '<p class="text-gray-500 self-center">Drag all items below!</p>'}
+            </div>
+
+            <div class="space-y-4 md:space-y-0 md:flex md:space-x-4">
+                <!-- Land Drop Zone -->
+                <div id="dropzone-Land" data-type="Land" class="dropzone p-4 rounded-xl flex-1 flex flex-wrap content-start">
+                    <h4 class="w-full text-center text-xl font-bold text-green-700 mb-2">Land Transport 🛣️</h4>
+                    ${droppableVehicles.filter(v => dragDropAnswers[v.name] === 'Land').map(v => `
+                        <div class="bg-green-200 text-green-800 px-3 py-2 m-2 rounded-xl text-center shadow-md font-medium">${v.icon} ${v.name}</div>
+                    `).join('')}
+                </div>
+
+                <!-- Water Drop Zone -->
+                <div id="dropzone-Water" data-type="Water" class="dropzone p-4 rounded-xl flex-1 flex flex-wrap content-start mt-4 md:mt-0">
+                    <h4 class="w-full text-center text-xl font-bold text-blue-700 mb-2">Water Transport 🌊</h4>
+                    ${droppableVehicles.filter(v => dragDropAnswers[v.name] === 'Water').map(v => `
+                        <div class="bg-blue-200 text-blue-800 px-3 py-2 m-2 rounded-xl text-center shadow-md font-medium">${v.icon} ${v.name}</div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+        content.innerHTML = html;
+        addDragListeners();
+    }
+
+    function addDragListeners() {
+        const draggables = content.querySelectorAll('.draggable');
+        const dropzones = content.querySelectorAll('.dropzone');
+        let dragItem = null;
+
+        // Mobile touch support helper
+        let currentDropTarget = null;
+        
+        draggables.forEach(draggable => {
+            draggable.addEventListener('dragstart', (e) => {
+                dragItem = draggable;
+                e.dataTransfer.setData('text/plain', draggable.dataset.name);
+                setTimeout(() => draggable.style.opacity = '0.5', 0);
+                playClick(); // Play click on drag start
+            });
+            draggable.addEventListener('dragend', () => {
+                draggable.style.opacity = '1';
+                dragItem = null;
+            });
+            
+            // Touch handlers for mobile
+            draggable.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                dragItem = draggable;
+                draggable.style.position = 'absolute';
+                draggable.style.zIndex = 1000;
+                // Move item to finger position
+                const touch = e.touches[0];
+                draggable.style.left = touch.clientX - draggable.offsetWidth / 2 + 'px';
+                draggable.style.top = touch.clientY - draggable.offsetHeight / 2 + 'px';
+                playClick(); // Play click on touch start
+            });
+
+            draggable.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                const touch = e.touches[0];
+                draggable.style.left = touch.clientX - draggable.offsetWidth / 2 + 'px';
+                draggable.style.top = touch.clientY - draggable.offsetHeight / 2 + 'px';
+                
+                // Determine drop target (for touch)
+                currentDropTarget = null;
+                dropzones.forEach(zone => {
+                    const rect = zone.getBoundingClientRect();
+                    if (touch.clientX > rect.left && touch.clientX < rect.right &&
+                        touch.clientY > rect.top && touch.clientY < rect.bottom) {
+                        currentDropTarget = zone;
+                        zone.classList.add('drag-over');
+                    } else {
+                        zone.classList.remove('drag-over');
+                    }
+                });
+            });
+
+            draggable.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                draggable.style.position = 'relative'; // Reset position after drag
+                draggable.style.left = '';
+                draggable.style.top = '';
+                draggable.style.zIndex = '';
+                
+                if (currentDropTarget) {
+                    handleDrop(dragItem.dataset.name, dragItem.dataset.type, currentDropTarget.dataset.type);
+                    currentDropTarget.classList.remove('drag-over');
+                }
+                dragItem = null;
+                currentDropTarget = null;
+            });
+        });
+
+        dropzones.forEach(zone => {
+            zone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                zone.classList.add('drag-over');
+            });
+
+            zone.addEventListener('dragleave', () => {
+                zone.classList.remove('drag-over');
+            });
+
+            zone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                zone.classList.remove('drag-over');
+                const itemName = e.dataTransfer.getData('text/plain');
+                const item = vehicles.find(v => v.name === itemName);
+                if (item) {
+                    handleDrop(itemName, item.type, zone.dataset.type);
+                }
+            });
+        });
+    }
+
+    function handleDrop(itemName, itemType, dropType) {
+        if (itemType === dropType) {
+            dragDropAnswers[itemName] = dropType;
+            playCorrect();
+            showMessage(`Great! ${itemName} is correct for ${dropType} Transport.`, 'success');
+        } else {
+            playIncorrect();
+            showMessage(`Not quite! ${itemName} should go in the ${itemType} Transport zone.`, 'error');
+        }
+        renderPage2();
+        checkPage2();
+    }
+
+    function checkPage2() {
+        const droppableVehicles = vehicles.filter(v => v.type === "Land" || v.type === "Water");
+        const isComplete = droppableVehicles.every(v => dragDropAnswers[v.name] === v.type);
+
+        if (isComplete && droppableVehicles.length > 0) {
+            activities[1].complete = true;
+            showMessage("Perfect! All transport means are correctly sorted.", 'success');
+            return true;
+        }
+        return false;
+    }
+
+    function resetPage2() {
+        dragDropAnswers = {};
+        activities[1].complete = false;
+        renderPage2();
+        hideMessage();
+    }
+
+    // --- Page 3: Knowledge Check Quiz ---
+
+    function renderPage3() {
+        let html = '<div class="space-y-6">';
+
+        knowledgeCheckQuestions.forEach((q, qIndex) => {
+            const result = knowledgeCheckResults[qIndex];
+            const isAnswered = result !== undefined;
+            const isCorrect = isAnswered && result === q.answer;
+            
+            html += `
+                <div class="p-4 border border-gray-200 rounded-xl shadow-sm">
+                    <h3 class="text-lg font-semibold mb-3 text-gray-700">${qIndex + 1}. ${q.question}</h3>
+                    <div class="space-y-2">
+            `;
+            
+            q.options.forEach(option => {
+                let btnClass = 'bg-white hover:bg-gray-100 text-gray-700';
+                let disabledAttr = '';
+                const isSelected = result === option;
+
+                // --- SCORING VISUALIZATION ONLY ---
+                // If the quiz is submitted (checkPage3 was called), show correct/incorrect colors
+                if (activities[2].complete) { 
+                    disabledAttr = 'disabled';
+                    if (option === q.answer) {
+                        btnClass = 'correct text-green-800'; // Correct answer always green
+                    } else if (isSelected && !isCorrect) {
+                        btnClass = 'incorrect text-red-800'; // Wrong selection is red
+                    } else {
+                        btnClass = 'bg-gray-100 text-gray-500'; // Unselected wrong options gray
+                    }
+                } else if (isSelected) {
+                    btnClass = 'bg-blue-200 text-blue-800 border-blue-400';
+                }
+
+                html += `
+                    <button 
+                        id="q${qIndex}-o${option}"
+                        class="quiz-button w-full text-left border ${btnClass}" 
+                        onclick="selectOptionPage3(${qIndex}, '${option.replace(/'/g, "\\'")}')" 
+                        ${disabledAttr}>
+                        ${option}
+                    </button>
+                `;
+            });
+
+            html += `
+                    </div>
+                </div>
+            `;
+        });
+
+        html += `
+            <div class="mt-8 text-center">
+                <button onclick="checkPage3()" class="px-6 py-3 bg-indigo-600 text-white font-bold rounded-lg shadow-lg hover:bg-indigo-700 transition-colors">
+                    Submit Answers
+                </button>
+                <button onclick="resetPage3()" class="ml-4 px-6 py-3 bg-gray-400 text-white font-bold rounded-lg shadow-lg hover:bg-gray-500 transition-colors">
+                    Reset
+                </button>
+            </div>
+        `;
+
+        content.innerHTML = html;
+    }
+    
+    function selectOptionPage3(qIndex, selectedOption) {
+        playClick();
+        knowledgeCheckResults[qIndex] = selectedOption;
+        // Re-render to show selected state
+        renderPage3();
+    }
+
+    function checkPage3() {
+        playClick();
+        let correctCount = 0;
+        let total = knowledgeCheckQuestions.length;
+
+        knowledgeCheckQuestions.forEach((q, qIndex) => {
+            if (knowledgeCheckResults[qIndex] === q.answer) {
+                correctCount++;
+            }
+        });
+
+        // Set activity complete to trigger the disabling and coloring of buttons
+        activities[2].complete = true; 
+        renderPage3(); // Re-render to apply the final state
+
+        if (correctCount === total) {
+            playCorrect();
+            showMessage(`Amazing job! You scored ${correctCount} out of ${total}!`, 'success');
+        } else {
+            playIncorrect();
+            showMessage(`Keep trying! You scored ${correctCount} out of ${total}.`, 'error');
+        }
+    }
+
+    function resetPage3() {
+        knowledgeCheckResults = {};
+        activities[2].complete = false;
+        renderPage3();
+        hideMessage();
+    }
+
+    // --- Initialization ---
+
+    document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('page-title').textContent = "Ready to Begin";
+        pageIndicator.textContent = 'Page 0 of 3';
+        prevBtn.disabled = true;
+        nextBtn.disabled = true;
+        content.innerHTML = '<div class="text-center text-gray-500 text-xl pt-16">Tap "Start Learning" to begin the activity book and enable sounds!</div>';
+    });
+
+</script>
+
+</body>
+</html>
